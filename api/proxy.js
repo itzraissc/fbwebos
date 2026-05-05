@@ -25,11 +25,14 @@ const FACEBOOK_HOSTS = new Set([
   'web.facebook.com',
 ]);
 
-// Usa m.facebook.com como host alvo pois é o que a TV deve consumir
-const DEFAULT_TARGET = 'm.facebook.com';
+// CRÍTICO: www.facebook.com serve o React/Comet (versão completa)
+// m.facebook.com com UA Mobile serve o Facebook Lite (KaiOS) que precisa de WebSocket
+// WebSocket NÃO funciona em Vercel Serverless Functions -> usa www + Desktop UA
+const DEFAULT_TARGET = 'www.facebook.com';
 
-// UA que faz o FB servir React/JS compatível com Chromium legado
-const SPOOFED_UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Mobile Safari/537.36';
+// UA Desktop força o FB a servir o React Comet completo
+// Chromium 79 da TV renderiza React/ES5 sem problemas
+const SPOOFED_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
 function stripBrotli(acceptEncoding) {
   if (!acceptEncoding) return 'gzip, deflate';
@@ -77,17 +80,9 @@ function rewriteSetCookieHeaders(cookies, proxyHost) {
   });
 }
 
-function determineTargetHost(reqUrl, reqHeaders) {
-  // Tenta detectar se é uma requisição que deveria ir para www ou m
-  // baseado no path. Login e mobile pages usam m.facebook.com
-  const path = reqUrl || '/';
-  
-  if (path.includes('/two_step_verification') || 
-      path.includes('/checkpoint') || 
-      path.includes('/login/two_factor')) {
-    return 'www.facebook.com';
-  }
-  
+function determineTargetHost(reqUrl) {
+  // Sempre www.facebook.com - serve React/Comet completo
+  // m.facebook.com serve Lite (KaiOS) que requer WebSocket (não suportado em Vercel)
   return DEFAULT_TARGET;
 }
 
