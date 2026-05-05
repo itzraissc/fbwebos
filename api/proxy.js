@@ -7,6 +7,13 @@ import http from 'http';
 // 2. UA Spoofing Real: O Facebook Server-Side verifica o cabeçalho Inicial. Alteramos on-the-fly.
 // 3. CORS & Origin Policies: Sobrescrevemos os cabeçalhos de resposta para enganar bloqueios.
 
+export const config = {
+  api: {
+    bodyParser: false,
+    externalResolver: true,
+  },
+};
+
 export default async function handler(req, res) {
   try {
     const TARGET_HOST = 'www.facebook.com'; // Ou m.facebook.com dependendo da performance alvo
@@ -51,29 +58,40 @@ export default async function handler(req, res) {
     };
 
     const proxyReq = https.request(options, (proxyRes) => {
-      // Remover cabeçalhos de restrição que possam quebrar iframe ou execução na TV
       const resHeaders = { ...proxyRes.headers };
+      
+      // 1. Manter a TV dentro do Proxy: Reescreve redirecionamentos (301/302)
+      if (resHeaders.location) {
+        try {
+          const locUrl = new URL(resHeaders.location);
+          if (locUrl.hostname.includes('facebook.com')) {
+            locUrl.protocol = url.protocol;
+            locUrl.host = url.host;
+            resHeaders.location = locUrl.toString();
+          }
+        } catch (e) {
+          // Se não for uma URL absoluta, o browser da TV lida com o path relativo no proxy
+        }
+      }
+
+      // 2. Strip CORS & Sec Headers perigosos para TV
       delete resHeaders['strict-transport-security'];
       delete resHeaders['content-security-policy'];
       delete resHeaders['content-security-policy-report-only'];
       delete resHeaders['x-frame-options'];
       
       res.writeHead(proxyRes.statusCode, resHeaders);
-      
-      // Streaming non-blocking do corpo da resposta para TV
       proxyRes.pipe(res, { end: true });
     });
 
     proxyReq.on('error', (err) => {
       console.error('[Proxy Error]', err);
-      if (!res.headersSent) {
-        res.status(502).send(`Proxy Error: ${err.message}`);
-      }
+      if (!res.headersSent) res.status(502).send(`Proxy Error: ${err.message}`);
     });
 
-    // Timeout brutal para conexões de TV (prevenir deadlocks async)
-    proxyReq.setTimeout(15000, () => {
-      proxyReq.destroy(new Error('Proxy connection timeout'));
+    // 3. Timeout robusto para GraphQL e uploads (30s)
+    proxyReq.setTimeout(30000, () => {
+      proxyReq.destroy(new Error('Proxy connection timeout after 30s'));
     });
 
     if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
